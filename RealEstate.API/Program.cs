@@ -19,7 +19,10 @@ builder.Services.AddDbContext<RealEstateDbContext>(options =>
 
 builder.Services.AddScoped<ICloudinaryService, CloudinaryService>();
 builder.Services.AddScoped<IUserService, UserService>();
+builder.Services.AddScoped<IAgentService, AgentService>();
+builder.Services.AddScoped<IBuilderService, BuilderService>();
 builder.Services.AddScoped<IPropertyService, PropertyService>();
+builder.Services.AddScoped<IAdminService, AdminService>();
 
 builder.Services.AddScoped<JwtTokenGenerator>();
 
@@ -27,6 +30,7 @@ builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<IAgentRepository, AgentRepository>();
 builder.Services.AddScoped<IBuilderRepository, BuilderRepository>();
 builder.Services.AddScoped<IPropertyRepository, PropertyRepository>();
+builder.Services.AddScoped<IAdminRepository, AdminRepository>();
 
 // Controllers & Swagger
 builder.Services.AddControllers();
@@ -70,7 +74,7 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowNextJs", policy =>
     {
-        policy.WithOrigins("http://localhost:3000")
+        policy.WithOrigins("http://localhost:3000", "http://localhost:3001")
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials();

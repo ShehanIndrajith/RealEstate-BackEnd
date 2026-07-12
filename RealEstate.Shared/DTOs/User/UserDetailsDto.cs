@@ -18,5 +18,6 @@ namespace RealEstate.Shared.DTOs.User
         public string? ProfilePictureURL { get; set; }
 
         public AgentDto? Agent { get; set; }
+        public BuilderDto? Builder { get; set; }
     }
 }

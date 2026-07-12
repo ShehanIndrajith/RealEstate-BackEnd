@@ -50,14 +50,17 @@ namespace RealEstate.Infrastructure.Repositories
              .ThenInclude(a => a.AgentStats)          // Safe: only if Agent exists
          .Include(u => u.Agent)
              .ThenInclude(a => a.Properties)          // Safe: only if Agent exists
+         .Include(u => u.Builder)                      // Will be null if Builder doesn't exist
+             .ThenInclude(b => b.BuilderStats)        // Safe: only if Builder exists
          .FirstOrDefaultAsync(u => u.UserID == userId);
         }
 
-        public async Task<User?> GetUserWithAgentAsync(int userId)
+        public async Task<User?> GetUserForProfileUpdateAsync(int userId)
         {
             return await _context.Users
                 .Include(u => u.Agent)
                     .ThenInclude(a => a.AgentExpertise)
+                .Include(u => u.Builder)
                 .FirstOrDefaultAsync(u => u.UserID == userId);
         }
 

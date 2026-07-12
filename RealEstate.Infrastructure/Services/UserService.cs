@@ -132,6 +132,7 @@ namespace RealEstate.Infrastructure.Services
 
             return new LoginResponse
             {
+                UserID = user.UserID,
                 Token = token,
                 ExpiresAt = DateTime.UtcNow.AddMinutes(60),
                 Role = user.Role,
@@ -165,7 +166,7 @@ namespace RealEstate.Infrastructure.Services
 
         public async Task UpdateUserProfileAsync(int userId, UpdateUserProfileRequest request)
         {
-            var user = await _userRepository.GetUserWithAgentAsync(userId);
+            var user = await _userRepository.GetUserForProfileUpdateAsync(userId);
             if (user == null)
                 throw new Exception("User not found");
 
@@ -202,6 +203,21 @@ namespace RealEstate.Infrastructure.Services
                         request.Expertises
                     );
                 }
+            }
+
+            // Update Builder if exists
+            if (user.Builder != null)
+            {
+                user.Builder.CompanyName = request.CompanyName;
+                user.Builder.Description = request.Description;
+                user.Builder.Location = request.Location;
+                user.Builder.Address = request.Address;
+                user.Builder.LogoURL = request.LogoURL;
+                user.Builder.EstablishedYear = request.EstablishedYear;
+                user.Builder.ContactEmail = request.ContactEmail;
+                user.Builder.ContactPhone = request.ContactPhone;
+                user.Builder.WebsiteURL = request.WebsiteURL;
+                user.Builder.UpdatedAt = DateTime.UtcNow;
             }
 
             await _userRepository.UpdateAsync(user);

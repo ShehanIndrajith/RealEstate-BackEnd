@@ -27,8 +27,15 @@ namespace RealEstate.API.Controllers.UserAuthentication
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromBody] LoginRequest request)
         {
-            var result = await _userService.LoginAsync(request);
-            return Ok(result);
+            try
+            {
+                var result = await _userService.LoginAsync(request);
+                return Ok(result);
+            }
+            catch (Exception)
+            {
+                return Unauthorized(new { message = "Invalid email or password." });
+            }
         }
 
         [Authorize]
@@ -88,6 +95,28 @@ namespace RealEstate.API.Controllers.UserAuthentication
                     {
                         Name = e.Name
                     }).ToList()
+                } : null,
+                Builder = user.Builder != null ? new BuilderDto
+                {
+                    BuilderID = user.Builder.BuilderID,
+                    CompanyName = user.Builder.CompanyName,
+                    Description = user.Builder.Description,
+                    Location = user.Builder.Location,
+                    Address = user.Builder.Address,
+                    LogoURL = user.Builder.LogoURL,
+                    EstablishedYear = user.Builder.EstablishedYear,
+                    ContactEmail = user.Builder.ContactEmail,
+                    ContactPhone = user.Builder.ContactPhone,
+                    WebsiteURL = user.Builder.WebsiteURL,
+                    IsVerified = user.Builder.IsVerified,
+                    Stats = user.Builder.BuilderStats != null ? new BuilderStatsDto
+                    {
+                        TotalProjects = user.Builder.BuilderStats.TotalProjects,
+                        Completed = user.Builder.BuilderStats.Completed,
+                        Ongoing = user.Builder.BuilderStats.Ongoing,
+                        AvgRating = user.Builder.BuilderStats.AvgRating,
+                        TotalSales = user.Builder.BuilderStats.TotalSales
+                    } : null
                 } : null
             };
 

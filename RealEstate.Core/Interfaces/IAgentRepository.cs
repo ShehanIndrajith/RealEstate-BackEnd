@@ -1,9 +1,6 @@
-﻿using RealEstate.Core.Entities;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using RealEstate.Core.Entities;
+using RealEstate.Shared.DTOs.Agent;
+using RealEstate.Shared.DTOs.Property;
 
 namespace RealEstate.Core.Interfaces
 {
@@ -11,5 +8,17 @@ namespace RealEstate.Core.Interfaces
     {
         Task AddAsync(Agent agent);
         Task AddAgentExpertisesIfNotExistsAsync(int agentId, List<string> expertises);
+        Task<Agent?> GetByUserIdAsync(int userId);
+        Task<List<AgentListItemDto>> GetAllAgentsAsync();
+        Task<AgentProfileDto?> GetAgentProfileByIdAsync(int agentId);
+        Task<List<AgentReviewDto>> GetAgentReviewsAsync(int agentId);
+        Task<bool> HasUserReviewedAgentAsync(int agentId, int reviewerId);
+        Task AddReviewAsync(AgentReview review);
+        Task SaveChangesAsync();
+
+        // --- dashboard ---
+        Task<AgentDashboardDto?> GetAgentDashboardAsync(int agentId);
+        Task<List<PropertyListItemDto>> GetPropertiesByAgentIdAsync(int agentId);
+        Task<List<AgentInquiryDto>> GetInquiriesByAgentIdAsync(int agentId);
     }
 }

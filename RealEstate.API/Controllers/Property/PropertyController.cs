@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.IdentityModel.JsonWebTokens;
 using RealEstate.Core.Entities;
 using RealEstate.Core.Services;
 using RealEstate.Infrastructure.Services;
@@ -17,6 +18,36 @@ namespace RealEstate.API.Controllers.Property
         public PropertyController(IPropertyService propertyService)
         {
             _propertyService = propertyService;
+        }
+
+        [HttpPost]
+        [Authorize(Roles = "Agent")]
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> AddProperty([FromForm] CreatePropertyRequest request)
+        {
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)
+                           ?? User.FindFirst("sub");
+
+            if (userIdClaim == null || !int.TryParse(userIdClaim.Value, out var userId))
+                return Unauthorized(new { message = "Invalid or missing token claims" });
+
+            try
+            {
+                var result = await _propertyService.AddPropertyAsync(request, userId);
+                return CreatedAtAction(nameof(GetPropertyById), new { propertyId = result.PropertyId }, new
+                {
+                    message = "Property created successfully and is pending approval",
+                    data = result
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
         }
 
         [HttpGet]
@@ -172,6 +203,7 @@ namespace RealEstate.API.Controllers.Property
         }
 
         [HttpDelete("{propertyId}")]
+        [Authorize(Roles = "Agent")]
         public async Task<IActionResult> DeactivateProperty(int propertyId)
         {
             if (propertyId <= 0)
@@ -179,13 +211,24 @@ namespace RealEstate.API.Controllers.Property
                 return BadRequest(new { message = "PropertyID must be greater than zero" });
             }
 
-            var updated = await _propertyService.DeactivatePropertyAsync(propertyId);
-            if (!updated)
-            {
-                return NotFound(new { message = "Property not found" });
-            }
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier) ?? User.FindFirst("sub");
+            if (userIdClaim == null || !int.TryParse(userIdClaim.Value, out var userId))
+                return Unauthorized(new { message = "Invalid or missing token claims" });
 
-            return Ok(new { message = "Property deactivated successfully" });
+            try
+            {
+                var updated = await _propertyService.DeactivatePropertyAsync(propertyId, userId);
+                if (!updated)
+                {
+                    return NotFound(new { message = "Property not found" });
+                }
+
+                return Ok(new { message = "Property deactivated successfully" });
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return Forbid();
+            }
         }
 
         [HttpGet("top-cities")]
@@ -239,9 +282,83 @@ namespace RealEstate.API.Controllers.Property
         public async Task<ActionResult<List<int>>> GetAmenityIds(int propertyId)
         {
             var ids = await _propertyService.GetAmenityIdsByPropertyIdAsync(propertyId);
-
-            // Always return a list (empty if none)
             return Ok(ids ?? new List<int>());
+        }
+
+        [HttpGet("{propertyId:int}/nearby-places")]
+        [Produces("application/json")]
+        public async Task<ActionResult<List<PropertyNearbyDto>>> GetNearbyPlaces(int propertyId)
+        {
+            var places = await _propertyService.GetNearbyPlacesByPropertyIdAsync(propertyId);
+            return Ok(places ?? new List<PropertyNearbyDto>());
+        }
+
+        [HttpGet("search")]
+        public async Task<IActionResult> SearchProperties([FromQuery] PropertySearchParams searchParams)
+        {
+            var result = await _propertyService.SearchPropertiesAsync(searchParams);
+            return Ok(new
+            {
+                message = result.TotalCount > 0 ? "Properties retrieved successfully" : "No properties match your search",
+                data    = result
+            });
+        }
+
+        [HttpPut("{propertyId:int}")]
+        [Authorize(Roles = "Agent")]
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> UpdateProperty(
+            int propertyId,
+            [FromForm] UpdatePropertyRequest request)
+        {
+            if (propertyId <= 0)
+                return BadRequest(new { message = "PropertyID must be greater than zero" });
+
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier) ?? User.FindFirst("sub");
+            if (userIdClaim == null || !int.TryParse(userIdClaim.Value, out var userId))
+                return Unauthorized(new { message = "Invalid or missing token claims" });
+
+            try
+            {
+                await _propertyService.UpdatePropertyAsync(propertyId, request, userId);
+
+                var updated = await _propertyService.GetPropertyDetailsByIdAsync(propertyId);
+                return Ok(new { message = "Property updated successfully", data = updated });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return Forbid();
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+        }
+
+        [HttpPost("{propertyId:int}/inquiries")]
+        public async Task<IActionResult> SubmitInquiry(
+            int propertyId,
+            [FromBody] SubmitPropertyInquiryRequest request)
+        {
+            if (propertyId <= 0)
+                return BadRequest(new { message = "PropertyID must be greater than zero" });
+
+            try
+            {
+                var inquiry = await _propertyService.SubmitInquiryAsync(propertyId, request);
+                return CreatedAtAction(
+                    nameof(GetPropertyById),
+                    new { propertyId },
+                    new { message = "Inquiry submitted successfully", data = inquiry });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
         }
     }
 }

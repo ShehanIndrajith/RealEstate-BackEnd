@@ -29,6 +29,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Folder Include="Controllers\Agent\" />
     <Folder Include="Mapping\" />
     <Folder Include="Configurations\" />
   </ItemGroup>
