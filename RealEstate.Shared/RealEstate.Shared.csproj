@@ -14,10 +14,4 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.22" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Folder Include="DTOs\User\" />
-    <Folder Include="DTOs\Property\" />
-    <Folder Include="DTOs\User\" />
-  </ItemGroup>
-
 </Project>
