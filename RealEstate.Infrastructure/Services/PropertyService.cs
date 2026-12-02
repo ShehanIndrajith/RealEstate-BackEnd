@@ -34,24 +34,55 @@ namespace RealEstate.Infrastructure.Services
             _cloudinaryService = cloudinaryService;
         }
 
+        // Must match the CHECK constraints on dbo.Properties (CHK_Properties_PropertyType / _ListingType)
+        private static readonly string[] AllowedPropertyTypes = { "House", "Apartment", "Land", "Commercial" };
+        private static readonly string[] AllowedListingTypes  = { "Rent", "Sale" };
+
+        private static string NormalizeOrThrow(string? value, string[] allowed, string fieldName)
+        {
+            var match = allowed.FirstOrDefault(t => string.Equals(t, value?.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (match == null)
+                throw new ArgumentException($"Invalid {fieldName}. Allowed values: {string.Join(", ", allowed)}");
+            return match;
+        }
+
+        private static T? DeserializeOrThrow<T>(string json, string fieldName)
+        {
+            try
+            {
+                return JsonSerializer.Deserialize<T>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            }
+            catch (JsonException)
+            {
+                throw new ArgumentException($"{fieldName} is not valid JSON");
+            }
+        }
+
         public async Task<CreatePropertyResponse> AddPropertyAsync(CreatePropertyRequest request, int userId)
         {
-            var allowedTypes = new[] { "House", "Apartment", "Land", "Commercial" };
-            if (!allowedTypes.Any(t => string.Equals(t, request.PropertyType, StringComparison.OrdinalIgnoreCase)))
-                throw new ArgumentException("Invalid PropertyType. Allowed values: House, Apartment, Land, Commercial");
-
-            var allowedListingTypes = new[] { "Rent", "Sale" };
-            if (!allowedListingTypes.Any(t => string.Equals(t, request.ListingType, StringComparison.OrdinalIgnoreCase)))
-                throw new ArgumentException("Invalid ListingType. Allowed values: Rent, Sale");
+            request.PropertyType = NormalizeOrThrow(request.PropertyType, AllowedPropertyTypes, "PropertyType");
+            request.ListingType  = NormalizeOrThrow(request.ListingType, AllowedListingTypes, "ListingType");
 
             var agent = await _agentRepository.GetByUserIdAsync(userId);
             if (agent == null)
                 throw new Exception("Agent profile not found for this user");
 
+            // Parse JSON first so a bad payload doesn't leave orphaned uploads in Cloudinary
+            var parsedFeatures = string.IsNullOrWhiteSpace(request.FeaturesJson) ? null
+                : DeserializeOrThrow<List<PropertyFeatureRequest>>(request.FeaturesJson, "FeaturesJson");
+            var parsedAmenityIds = string.IsNullOrWhiteSpace(request.AmenityIdsJson) ? null
+                : DeserializeOrThrow<List<int>>(request.AmenityIdsJson, "AmenityIdsJson");
+            var parsedNearby = string.IsNullOrWhiteSpace(request.NearbyPlacesJson) ? null
+                : DeserializeOrThrow<List<PropertyNearbyRequest>>(request.NearbyPlacesJson, "NearbyPlacesJson");
+
             // Upload each media file to Cloudinary
             var mediaList = new List<PropertyMedia>();
             if (request.MediaFiles != null && request.MediaFiles.Count > 0)
             {
+                // Fall back to the first image if the primary index is out of range
+                if (request.PrimaryMediaIndex < 0 || request.PrimaryMediaIndex >= request.MediaFiles.Count)
+                    request.PrimaryMediaIndex = 0;
+
                 for (int i = 0; i < request.MediaFiles.Count; i++)
                 {
                     var url = await _cloudinaryService.UploadImageAsync(
@@ -70,11 +101,8 @@ namespace RealEstate.Infrastructure.Services
 
             // Parse optional JSON fields
             var features = new List<PropertyFeatures>();
-            if (!string.IsNullOrWhiteSpace(request.FeaturesJson))
             {
-                var parsed = JsonSerializer.Deserialize<List<PropertyFeatureRequest>>(
-                    request.FeaturesJson,
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                var parsed = parsedFeatures?.Where(f => !string.IsNullOrWhiteSpace(f.FeatureName)).ToList();
 
                 if (parsed != null)
                     features = parsed.Select(f => new PropertyFeatures
@@ -86,19 +114,16 @@ namespace RealEstate.Infrastructure.Services
             }
 
             var amenities = new List<PropertyAmenities>();
-            if (!string.IsNullOrWhiteSpace(request.AmenityIdsJson))
+            if (parsedAmenityIds != null)
             {
-                var ids = JsonSerializer.Deserialize<List<int>>(request.AmenityIdsJson);
-                if (ids != null)
-                    amenities = ids.Select(id => new PropertyAmenities { AmenityID = id }).ToList();
+                // Distinct: (PropertyID, AmenityID) has a UNIQUE constraint
+                amenities = parsedAmenityIds.Where(id => id > 0).Distinct()
+                    .Select(id => new PropertyAmenities { AmenityID = id }).ToList();
             }
 
             var nearby = new List<PropertyNearby>();
-            if (!string.IsNullOrWhiteSpace(request.NearbyPlacesJson))
             {
-                var parsed = JsonSerializer.Deserialize<List<PropertyNearbyRequest>>(
-                    request.NearbyPlacesJson,
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                var parsed = parsedNearby?.Where(n => !string.IsNullOrWhiteSpace(n.PlaceName)).ToList();
 
                 if (parsed != null)
                     nearby = parsed.Select(n => new PropertyNearby
@@ -118,7 +143,8 @@ namespace RealEstate.Infrastructure.Services
                 AgentID = agent.AgentID,
                 Title = request.Title,
                 PropertyType = request.PropertyType,
-                Status = "Pending",
+                // Saved but not public until it's published with a plan or paid for
+                Status = ListingStatuses.AwaitingPayment,
                 ListingType = request.ListingType,
                 Price = request.Price,
                 AreaSqFt = request.AreaSqFt,
@@ -132,7 +158,8 @@ namespace RealEstate.Infrastructure.Services
                 State = request.State,
                 Country = request.Country,
                 ZipCode = request.ZipCode,
-                IsFeatured = request.IsFeatured,
+                // Featured slots come from the agent's plan (see BillingService.SetFeaturedAsync)
+                IsFeatured = false,
                 PricePerSqFt = request.PricePerSqFt,
                 YearBuilt = request.YearBuilt,
                 IsVerified = false,
@@ -338,8 +365,6 @@ namespace RealEstate.Infrastructure.Services
                 throw new UnauthorizedAccessException("You do not own this property");
 
             // --- scalar fields (only overwrite if provided) ---
-            var allowedTypes        = new[] { "House", "Apartment", "Villa", "Land", "Commercial" };
-            var allowedListingTypes = new[] { "Rent", "Sale" };
 
             if (request.Title         != null) property.Title         = request.Title;
             if (request.Description   != null) property.Description   = request.Description;
@@ -356,29 +381,21 @@ namespace RealEstate.Infrastructure.Services
             if (request.Parking       != null) property.Parking       = request.Parking;
             if (request.YearBuilt     != null) property.YearBuilt     = request.YearBuilt;
             if (request.PricePerSqFt  != null) property.PricePerSqFt  = request.PricePerSqFt;
-            if (request.IsFeatured    != null) property.IsFeatured    = request.IsFeatured.Value;
+            // IsFeatured is ignored here: featured slots are a paid plan benefit and are set through
+            // PATCH /api/billing/properties/{id}/featured, which checks the plan's limit.
 
+            // "Villa" used to be accepted here but violates the DB CHECK constraint (500 error)
             if (request.PropertyType != null)
-            {
-                if (!allowedTypes.Any(t => string.Equals(t, request.PropertyType, StringComparison.OrdinalIgnoreCase)))
-                    throw new ArgumentException($"Invalid PropertyType. Allowed: {string.Join(", ", allowedTypes)}");
-                property.PropertyType = request.PropertyType;
-            }
+                property.PropertyType = NormalizeOrThrow(request.PropertyType, AllowedPropertyTypes, "PropertyType");
 
             if (request.ListingType != null)
-            {
-                if (!allowedListingTypes.Any(t => string.Equals(t, request.ListingType, StringComparison.OrdinalIgnoreCase)))
-                    throw new ArgumentException("Invalid ListingType. Allowed values: Rent, Sale");
-                property.ListingType = request.ListingType;
-            }
+                property.ListingType = NormalizeOrThrow(request.ListingType, AllowedListingTypes, "ListingType");
 
             // --- replace child collections if JSON provided ---
             if (request.FeaturesJson != null)
             {
+                var parsed = DeserializeOrThrow<List<PropertyFeatureRequest>>(request.FeaturesJson, "FeaturesJson");
                 property.PropertyFeatures.Clear();
-                var parsed = JsonSerializer.Deserialize<List<PropertyFeatureRequest>>(
-                    request.FeaturesJson,
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
                 if (parsed != null)
                     foreach (var f in parsed.Where(f => !string.IsNullOrWhiteSpace(f.FeatureName)))
@@ -392,19 +409,17 @@ namespace RealEstate.Infrastructure.Services
 
             if (request.AmenityIdsJson != null)
             {
+                var ids = DeserializeOrThrow<List<int>>(request.AmenityIdsJson, "AmenityIdsJson");
                 property.PropertyAmenities.Clear();
-                var ids = JsonSerializer.Deserialize<List<int>>(request.AmenityIdsJson);
                 if (ids != null)
-                    foreach (var id in ids.Where(id => id > 0))
+                    foreach (var id in ids.Where(id => id > 0).Distinct())
                         property.PropertyAmenities.Add(new PropertyAmenities { AmenityID = id });
             }
 
             if (request.NearbyPlacesJson != null)
             {
+                var parsed = DeserializeOrThrow<List<PropertyNearbyRequest>>(request.NearbyPlacesJson, "NearbyPlacesJson");
                 property.PropertyNearby.Clear();
-                var parsed = JsonSerializer.Deserialize<List<PropertyNearbyRequest>>(
-                    request.NearbyPlacesJson,
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
                 if (parsed != null)
                     foreach (var n in parsed.Where(n => !string.IsNullOrWhiteSpace(n.PlaceName)))
@@ -422,7 +437,7 @@ namespace RealEstate.Infrastructure.Services
             // --- media: remove by IDs ---
             if (!string.IsNullOrWhiteSpace(request.RemoveMediaIdsJson))
             {
-                var removeIds = JsonSerializer.Deserialize<List<int>>(request.RemoveMediaIdsJson) ?? new();
+                var removeIds = DeserializeOrThrow<List<int>>(request.RemoveMediaIdsJson, "RemoveMediaIdsJson") ?? new();
                 var toRemove  = property.PropertyMedia.Where(m => removeIds.Contains(m.MediaID)).ToList();
                 foreach (var m in toRemove)
                     property.PropertyMedia.Remove(m);
@@ -445,7 +460,7 @@ namespace RealEstate.Infrastructure.Services
                 for (int i = 0; i < request.NewMediaFiles.Count; i++)
                 {
                     var url      = await _cloudinaryService.UploadImageAsync(request.NewMediaFiles[i], "properties/media");
-                    var isPrimary = i == request.NewPrimaryMediaIndex;
+                    var isPrimary = request.NewPrimaryMediaIndex.HasValue && i == request.NewPrimaryMediaIndex.Value;
 
                     if (isPrimary)
                         foreach (var existing in property.PropertyMedia)
@@ -461,6 +476,10 @@ namespace RealEstate.Infrastructure.Services
                     });
                 }
             }
+
+            // Make sure exactly one image stays primary (e.g. after the primary one was removed)
+            if (property.PropertyMedia.Any() && !property.PropertyMedia.Any(m => m.IsPrimary))
+                property.PropertyMedia.OrderBy(m => m.DisplayOrder).First().IsPrimary = true;
 
             property.UpdatedAt = DateTime.UtcNow;
             await _propertyRepository.SaveChangesAsync();

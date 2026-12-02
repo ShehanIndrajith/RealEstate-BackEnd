@@ -40,6 +40,10 @@ namespace RealEstate.Infrastructure
         public DbSet<PropertyNearby> PropertyNearby { get; set; }
         public DbSet<PropertyInquiry> PropertyInquiries { get; set; }
         public DbSet<Payment> Payments { get; set; }
+        public DbSet<Package> Packages { get; set; }
+        public DbSet<AgentPackage> AgentPackages { get; set; }
+        public DbSet<BuilderVerificationRequest> BuilderVerificationRequests { get; set; }
+        public DbSet<ContactMessage> ContactMessages { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -212,6 +216,7 @@ namespace RealEstate.Infrastructure
             ConfigurePropertyNearby(modelBuilder);
             ConfigurePropertyInquiry(modelBuilder);
             ConfigurePayment(modelBuilder);
+            ConfigurePackages(modelBuilder);
         }
 
         // Separate methods for clean organization
@@ -227,8 +232,10 @@ namespace RealEstate.Infrastructure
                     .HasForeignKey(d => d.AgentID)
                     .OnDelete(DeleteBehavior.Cascade);
 
+                // Pair with User.AgentReviews; with .WithMany() EF also created a second, shadow
+                // "UserID" FK for that navigation, which doesn't exist in the AgentReviews table.
                 entity.HasOne(d => d.Reviewer)
-                    .WithMany()
+                    .WithMany(u => u.AgentReviews)
                     .HasForeignKey(d => d.ReviewerID)
                     .OnDelete(DeleteBehavior.SetNull);
 
@@ -252,8 +259,9 @@ namespace RealEstate.Infrastructure
                 .HasForeignKey(d => d.BuilderID)
                 .OnDelete(DeleteBehavior.Cascade);
 
+            // Pair with User.BuilderReviews (see note in ConfigureAgentReview)
             entity.HasOne(d => d.Reviewer)
-                .WithMany()
+                .WithMany(u => u.BuilderReviews)
                 .HasForeignKey(d => d.ReviewerID)
                 .OnDelete(DeleteBehavior.SetNull);
 
@@ -449,12 +457,99 @@ namespace RealEstate.Infrastructure
                 .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasCheckConstraint("CHK_Payments_Method", "PaymentMethod IN ('Card','BankTransfer','Stripe')");
-            entity.HasCheckConstraint("CHK_Payments_Status", "PaymentStatus IN ('Pending','Success','Failed')");
+            entity.HasCheckConstraint("CHK_Payments_Status", "PaymentStatus IN ('Pending','Success','Failed','Refunded')");
 
             entity.HasIndex(e => e.UserID);
             entity.HasIndex(e => e.PropertyID);
             entity.HasIndex(e => e.TransactionID);
+
+            entity.HasOne(d => d.Package)
+                .WithMany()
+                .HasForeignKey(d => d.PackageID)
+                .OnDelete(DeleteBehavior.NoAction);
+            entity.Property(e => e.Purpose).HasMaxLength(20);
+            entity.Property(e => e.StripeCheckoutSessionId).HasMaxLength(255);
+            entity.Property(e => e.StripeRefundId).HasMaxLength(100);
         });
+
+        // Tables added by Database/2026-11-29_packages_and_payments.sql
+        private static void ConfigurePackages(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Package>(entity =>
+            {
+                entity.ToTable("Packages");
+                entity.HasKey(e => e.PackageID);
+                entity.Property(e => e.Code).HasMaxLength(30).IsRequired();
+                entity.Property(e => e.Name).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.PackageType).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.Description).HasMaxLength(500);
+                entity.Property(e => e.Price).HasColumnType("decimal(18,2)");
+                entity.Property(e => e.Currency).HasMaxLength(10);
+                entity.HasIndex(e => e.Code).IsUnique();
+            });
+
+            modelBuilder.Entity<AgentPackage>(entity =>
+            {
+                entity.ToTable("AgentPackages");
+                entity.HasKey(e => e.AgentPackageID);
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
+
+                entity.HasOne(d => d.Agent)
+                    .WithMany()
+                    .HasForeignKey(d => d.AgentID)
+                    .OnDelete(DeleteBehavior.NoAction);
+
+                entity.HasOne(d => d.Package)
+                    .WithMany(p => p.AgentPackages)
+                    .HasForeignKey(d => d.PackageID)
+                    .OnDelete(DeleteBehavior.NoAction);
+
+                entity.HasOne(d => d.Payment)
+                    .WithMany()
+                    .HasForeignKey(d => d.PaymentID)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<ContactMessage>(entity =>
+            {
+                entity.ToTable("ContactMessages");
+                entity.HasKey(e => e.MessageID);
+                entity.Property(e => e.Name).HasMaxLength(150).IsRequired();
+                entity.Property(e => e.Email).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.Phone).HasMaxLength(30);
+                entity.Property(e => e.Subject).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.Message).HasMaxLength(3000).IsRequired();
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.IpAddress).HasMaxLength(45);
+            });
+
+            modelBuilder.Entity<BuilderVerificationRequest>(entity =>
+            {
+                entity.ToTable("BuilderVerificationRequests");
+                entity.HasKey(e => e.RequestID);
+                entity.Property(e => e.BusinessRegistrationNo).HasMaxLength(50).IsRequired();
+                entity.Property(e => e.DocumentURL).HasMaxLength(500);
+                entity.Property(e => e.Notes).HasMaxLength(1000);
+                entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.AdminNote).HasMaxLength(500);
+
+                entity.HasOne(d => d.Builder)
+                    .WithMany()
+                    .HasForeignKey(d => d.BuilderID)
+                    .OnDelete(DeleteBehavior.NoAction);
+
+                entity.HasOne(d => d.Payment)
+                    .WithMany()
+                    .HasForeignKey(d => d.PaymentID)
+                    .OnDelete(DeleteBehavior.NoAction);
+            });
+
+            modelBuilder.Entity<Property>()
+                .HasOne<AgentPackage>()
+                .WithMany()
+                .HasForeignKey(p => p.AgentPackageID)
+                .OnDelete(DeleteBehavior.NoAction);
+        }
     }
 
 }

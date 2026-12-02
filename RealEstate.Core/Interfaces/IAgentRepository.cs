@@ -8,7 +8,9 @@ namespace RealEstate.Core.Interfaces
     {
         Task AddAsync(Agent agent);
         Task AddAgentExpertisesIfNotExistsAsync(int agentId, List<string> expertises);
+        Task SyncAgentExpertisesAsync(int agentId, List<string> expertises);
         Task<Agent?> GetByUserIdAsync(int userId);
+        Task<bool> AgentExistsAsync(int agentId);
         Task<List<AgentListItemDto>> GetAllAgentsAsync();
         Task<AgentProfileDto?> GetAgentProfileByIdAsync(int agentId);
         Task<List<AgentReviewDto>> GetAgentReviewsAsync(int agentId);

@@ -6,6 +6,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UserSecretsId>05cd87e3-efe0-41cf-b09f-ba6c6bad0658</UserSecretsId>
     <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
+    <!-- Secrets: passed to the container at run time, never baked into the image -->
+    <DockerfileRunEnvironmentFiles>.env</DockerfileRunEnvironmentFiles>
+    <!-- HTTPS dev certificate: mounted at run time from ../certs (not committed, not in the image) -->
+    <DockerfileRunArguments>-v "$(MSBuildProjectDirectory)\..\certs:/root/certs:ro"</DockerfileRunArguments>
   </PropertyGroup>
 
   <ItemGroup>

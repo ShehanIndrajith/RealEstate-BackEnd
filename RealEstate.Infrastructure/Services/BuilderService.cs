@@ -21,6 +21,29 @@ namespace RealEstate.Infrastructure.Services
             _cloudinaryService = cloudinaryService;
         }
 
+        // The UI uses Ongoing / Completed / Upcoming, but the DB CHECK constraint
+        // (CHK_BuilderProjects_Status) only allows 'planned','ongoing','completed','paused'.
+        // Saving "Upcoming" used to fail with a SQL error.
+        private static string ToDbStatus(string uiStatus) => uiStatus.Trim().ToLowerInvariant() switch
+        {
+            "upcoming"  => "planned",
+            "planned"   => "planned",
+            "ongoing"   => "ongoing",
+            "completed" => "completed",
+            "paused"    => "paused",
+            _ => throw new ArgumentException("Invalid Status. Allowed values: Ongoing, Completed, Upcoming")
+        };
+
+        private static string? ToDisplayStatus(string? dbStatus) => dbStatus?.Trim().ToLowerInvariant() switch
+        {
+            "planned"   => "Upcoming",
+            "upcoming"  => "Upcoming",
+            "ongoing"   => "Ongoing",
+            "completed" => "Completed",
+            "paused"    => "Paused",
+            _ => dbStatus
+        };
+
         public async Task<List<BuilderListItemDto>> GetAllBuildersAsync()
         {
             return await _builderRepository.GetAllBuildersAsync();
@@ -28,14 +51,16 @@ namespace RealEstate.Infrastructure.Services
 
         public async Task<BuilderProfileDto?> GetBuilderProfileByIdAsync(int builderId)
         {
-            return await _builderRepository.GetBuilderProfileByIdAsync(builderId);
+            var profile = await _builderRepository.GetBuilderProfileByIdAsync(builderId);
+            if (profile?.Projects != null)
+                foreach (var p in profile.Projects)
+                    p.Status = ToDisplayStatus(p.Status);
+            return profile;
         }
 
         public async Task<CreateProjectResponse> AddProjectAsync(CreateProjectRequest request, int userId)
         {
-            var allowedStatuses = new[] { "Ongoing", "Completed", "Upcoming" };
-            if (!allowedStatuses.Any(s => string.Equals(s, request.Status, StringComparison.OrdinalIgnoreCase)))
-                throw new ArgumentException("Invalid Status. Allowed values: Ongoing, Completed, Upcoming");
+            var dbStatus = ToDbStatus(request.Status ?? string.Empty);
 
             var builder = await _builderRepository.GetByUserIdAsync(userId);
             if (builder == null)
@@ -45,6 +70,9 @@ namespace RealEstate.Infrastructure.Services
             var mediaList = new List<ProjectMedia>();
             if (request.MediaFiles != null && request.MediaFiles.Count > 0)
             {
+                if (request.PrimaryMediaIndex < 0 || request.PrimaryMediaIndex >= request.MediaFiles.Count)
+                    request.PrimaryMediaIndex = 0;
+
                 for (int i = 0; i < request.MediaFiles.Count; i++)
                 {
                     var url = await _cloudinaryService.UploadImageAsync(
@@ -52,7 +80,7 @@ namespace RealEstate.Infrastructure.Services
 
                     mediaList.Add(new ProjectMedia
                     {
-                        MediaType    = "Image",
+                        MediaType    = "image",   // CHK_ProjectMedia_MediaType: 'image','video'
                         URL          = url,
                         IsHero       = i == request.PrimaryMediaIndex,
                         DisplayOrder = i + 1,
@@ -72,7 +100,7 @@ namespace RealEstate.Infrastructure.Services
                 PriceRangeEnd   = request.PriceRangeEnd,
                 PriceNote       = request.PriceNote,
                 ProjectType     = request.ProjectType,
-                Status          = request.Status,
+                Status          = dbStatus,
                 UnitsTotal      = request.UnitsTotal,
                 UnitsAvailable  = request.UnitsAvailable,
                 StartDate       = request.StartDate,
@@ -90,7 +118,7 @@ namespace RealEstate.Infrastructure.Services
             {
                 ProjectId = projectId,
                 Title     = project.Title,
-                Status    = project.Status,
+                Status    = ToDisplayStatus(project.Status) ?? string.Empty,
                 CreatedAt = project.CreatedAt
             };
         }
@@ -151,13 +179,54 @@ namespace RealEstate.Infrastructure.Services
             };
         }
 
+        public async Task<BuilderInquiryDto> SubmitInquiryAsync(int builderId, SubmitBuilderInquiryRequest request)
+        {
+            var builderUserId = await _builderRepository.GetBuilderUserIdAsync(builderId);
+            if (builderUserId == null)
+                throw new KeyNotFoundException("Builder not found");
+
+            var message = request.Message.Trim();
+            if (!string.IsNullOrWhiteSpace(request.ProjectTitle))
+                message = $"[Project: {request.ProjectTitle.Trim()}] {message}";
+
+            var inquiry = new BuilderContactInquiry
+            {
+                BuilderID = builderId,
+                Name      = request.Name.Trim(),
+                Email     = request.Email.Trim(),
+                Phone     = request.Phone?.Trim() ?? string.Empty,
+                Message   = message,
+                Status    = "New",
+                CreatedAt = DateTime.UtcNow
+            };
+
+            await _builderRepository.AddInquiryAsync(inquiry);
+            await _builderRepository.SaveChangesAsync();
+
+            return new BuilderInquiryDto
+            {
+                InquiryID     = inquiry.InquiryID,
+                BuilderID     = inquiry.BuilderID,
+                InquirerName  = inquiry.Name,
+                InquirerEmail = inquiry.Email,
+                InquirerPhone = inquiry.Phone,
+                Message       = inquiry.Message,
+                Status        = inquiry.Status,
+                CreatedAt     = inquiry.CreatedAt
+            };
+        }
+
         public async Task<BuilderDashboardDto?> GetMyDashboardAsync(int userId)
         {
             var builder = await _builderRepository.GetByUserIdAsync(userId);
             if (builder == null)
                 return null;
 
-            return await _builderRepository.GetBuilderDashboardAsync(builder.BuilderID);
+            var dashboard = await _builderRepository.GetBuilderDashboardAsync(builder.BuilderID);
+            if (dashboard?.RecentProjects != null)
+                foreach (var p in dashboard.RecentProjects)
+                    p.Status = ToDisplayStatus(p.Status);
+            return dashboard;
         }
 
         public async Task<List<BuilderProjectListItemDto>> GetMyProjectsAsync(int userId)
@@ -166,7 +235,10 @@ namespace RealEstate.Infrastructure.Services
             if (builder == null)
                 return new List<BuilderProjectListItemDto>();
 
-            return await _builderRepository.GetProjectsByBuilderIdAsync(builder.BuilderID);
+            var projects = await _builderRepository.GetProjectsByBuilderIdAsync(builder.BuilderID);
+            foreach (var p in projects)
+                p.Status = ToDisplayStatus(p.Status);
+            return projects;
         }
 
         public async Task<List<BuilderInquiryDto>> GetMyInquiriesAsync(int userId)

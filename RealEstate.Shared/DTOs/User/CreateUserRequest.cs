@@ -14,6 +14,6 @@ namespace RealEstate.Shared.DTOs.User
         public string Password { get; set; }
         public string Role { get; set; }
         public string PhoneNumber { get; set; }
-        public IFormFile ProfileImage { get; set; }
+        public IFormFile? ProfileImage { get; set; }   // optional — the register form says so
     }
 }

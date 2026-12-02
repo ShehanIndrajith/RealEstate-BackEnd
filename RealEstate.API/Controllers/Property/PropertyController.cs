@@ -57,9 +57,11 @@ namespace RealEstate.API.Controllers.Property
 
             if (properties == null || !properties.Any())
             {
+                // Always include `data` so the client can safely read res.data as an array
                 return Ok(new
                 {
-                    message = "No properties found"
+                    message = "No properties found",
+                    data = properties ?? new List<PropertyCardDto>()
                 });
             }
 
@@ -202,7 +204,7 @@ namespace RealEstate.API.Controllers.Property
             });
         }
 
-        [HttpDelete("{propertyId}")]
+        [HttpDelete("{propertyId:int}")]
         [Authorize(Roles = "Agent")]
         public async Task<IActionResult> DeactivateProperty(int propertyId)
         {
@@ -329,7 +331,7 @@ namespace RealEstate.API.Controllers.Property
             {
                 return NotFound(new { message = ex.Message });
             }
-            catch (UnauthorizedAccessException ex)
+            catch (UnauthorizedAccessException)
             {
                 return Forbid();
             }

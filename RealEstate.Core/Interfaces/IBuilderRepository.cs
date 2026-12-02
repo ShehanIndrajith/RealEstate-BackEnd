@@ -17,6 +17,7 @@ namespace RealEstate.Core.Interfaces
         // Returns the builder's UserID if the builder exists and is active, otherwise null
         Task<int?> GetBuilderUserIdAsync(int builderId);
         Task AddReviewAsync(BuilderReview review);
+        Task AddInquiryAsync(BuilderContactInquiry inquiry);
         Task SaveChangesAsync();
 
         // --- dashboard (scoped to the logged-in builder, resolved from userId) ---

@@ -17,5 +17,16 @@ namespace RealEstate.Shared.DTOs.Property
         public int? Bathrooms { get; set; }
         public int? Area { get; set; }            // AreaSqFt
         public string Type { get; set; } = "";      // PropertyType
+
+        // Needed by the listing page's "For Sale / For Rent" and "Verified only" filters
+        public string? ListingType { get; set; }    // Rent / Sale
+        public bool IsVerified { get; set; }
+        public bool IsFeatured { get; set; }
+
+        // Used by the Buy / Rent / Properties filters (filled by GET /api/properties)
+        public int? Parking { get; set; }
+        public int? YearBuilt { get; set; }
+        public DateTime? CreatedAt { get; set; }
+        public List<int> AmenityIds { get; set; } = new();
     }
 }

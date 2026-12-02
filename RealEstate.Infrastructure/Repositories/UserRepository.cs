@@ -66,8 +66,16 @@ namespace RealEstate.Infrastructure.Repositories
 
         public async Task UpdateAsync(User user)
         {
-            _context.Users.Update(user);
+            // The entity is already tracked (loaded via GetUserForProfileUpdateAsync); calling
+            // Update() would mark every related row as modified, so just save the tracked changes.
+            if (_context.Entry(user).State == EntityState.Detached)
+                _context.Users.Update(user);
             await _context.SaveChangesAsync();
+        }
+
+        public Task<bool> DeleteUserAsync(int userId)
+        {
+            return EntityGraphDeleter.DeleteUserAsync(_context, userId);
         }
     }
 }

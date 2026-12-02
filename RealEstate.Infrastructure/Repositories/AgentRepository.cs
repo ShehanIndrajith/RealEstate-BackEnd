@@ -27,11 +27,16 @@ namespace RealEstate.Infrastructure.Repositories
                 .FirstOrDefaultAsync(a => a.UserID == userId);
         }
 
+        public async Task<bool> AgentExistsAsync(int agentId)
+        {
+            return await _context.Agents.AnyAsync(a => a.AgentID == agentId && a.IsActive && a.User.IsActive);
+        }
+
         public async Task<List<AgentListItemDto>> GetAllAgentsAsync()
         {
             return await _context.Agents
                 .AsNoTracking()
-                .Where(a => a.IsActive)
+                .Where(a => a.IsActive && a.User.IsActive)
                 .Select(a => new AgentListItemDto
                 {
                     UserID        = a.UserID,
@@ -44,7 +49,7 @@ namespace RealEstate.Infrastructure.Repositories
                                         .Where(r => r.AgentID == a.AgentID)
                                         .Average(r => (double?)r.Rating) ?? 0.0,
                     ReviewCount   = _context.AgentReviews.Count(r => r.AgentID == a.AgentID),
-                    PropertyCount = _context.Properties.Count(p => p.AgentID == a.AgentID && p.IsActive),
+                    PropertyCount = _context.Properties.Count(p => p.AgentID == a.AgentID && p.IsActive && (p.ExpiredAt == null || p.ExpiredAt > DateTime.UtcNow) && p.Status != "Pending" && p.Status != "AwaitingPayment"),
                     Location      = a.Location,
                     ExpertiseTags = a.AgentExpertise.Select(e => e.Name).ToList(),
                     Bio           = a.Bio,
@@ -59,7 +64,7 @@ namespace RealEstate.Infrastructure.Repositories
         {
             var profile = await _context.Agents
                 .AsNoTracking()
-                .Where(a => a.AgentID == agentId && a.IsActive)
+                .Where(a => a.AgentID == agentId && a.IsActive && a.User.IsActive)
                 .Select(a => new AgentProfileDto
                 {
                     AgentID            = a.AgentID,
@@ -76,19 +81,24 @@ namespace RealEstate.Infrastructure.Repositories
                     IsVerified         = a.IsVerified,
                     TotalPropertiesListed = a.AgentStats != null ? a.AgentStats.TotalPropertiesListed : 0,
                     TotalSales         = a.AgentStats != null ? a.AgentStats.TotalSales : 0,
-                    AvgRating          = a.AgentStats != null ? a.AgentStats.AvgRating : 0m,
+                    // Computed from actual reviews so new reviews are reflected immediately
+                    // (AgentStats.AvgRating is never updated when a review is submitted)
+                    AvgRating          = _context.AgentReviews
+                                            .Where(r => r.AgentID == a.AgentID)
+                                            .Average(r => (decimal?)r.Rating) ?? 0m,
                     YearsExperience    = a.AgentStats != null ? a.AgentStats.YearsExperience : 0,
                     ReviewCount        = _context.AgentReviews.Count(r => r.AgentID == a.AgentID),
                     ExpertiseTags      = a.AgentExpertise.Select(e => e.Name).ToList(),
                     Properties = _context.Properties
-                        .Where(p => p.AgentID == a.AgentID && p.IsActive)
+                        .Where(p => p.AgentID == a.AgentID && p.IsActive && (p.ExpiredAt == null || p.ExpiredAt > DateTime.UtcNow) && p.Status != "Pending" && p.Status != "AwaitingPayment")
                         .OrderByDescending(p => p.IsFeatured)
                         .ThenByDescending(p => p.CreatedAt)
                         .Select(p => new PropertyCardDto
                         {
                             Id       = p.PropertyID,
                             Image    = p.PropertyMedia
-                                           .Where(m => m.IsPrimary)
+                                           .OrderByDescending(m => m.IsPrimary)
+                                           .ThenBy(m => m.DisplayOrder)
                                            .Select(m => m.MediaURL)
                                            .FirstOrDefault(),
                             Price    = p.Price,
@@ -97,7 +107,10 @@ namespace RealEstate.Infrastructure.Repositories
                             Bedrooms = p.Bedrooms,
                             Bathrooms = p.Bathrooms,
                             Area     = p.AreaSqFt,
-                            Type     = p.PropertyType
+                            Type     = p.PropertyType,
+                            ListingType = p.ListingType,
+                            IsVerified  = p.IsVerified,
+                            IsFeatured  = p.IsFeatured
                         })
                         .ToList(),
                     Reviews = _context.AgentReviews
@@ -177,6 +190,39 @@ namespace RealEstate.Infrastructure.Repositories
             }
         }
 
+        public async Task SyncAgentExpertisesAsync(int agentId, List<string> expertises)
+        {
+            var wanted = expertises
+                .Where(e => !string.IsNullOrWhiteSpace(e))
+                .Select(e => e.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var existing = await _context.AgentExpertise
+                .Where(e => e.AgentID == agentId)
+                .ToListAsync();
+
+            var toRemove = existing
+                .Where(e => !wanted.Contains(e.Name, StringComparer.OrdinalIgnoreCase))
+                .ToList();
+
+            var toAdd = wanted
+                .Where(w => !existing.Any(e => string.Equals(e.Name, w, StringComparison.OrdinalIgnoreCase)))
+                .Select(w => new AgentExpertise
+                {
+                    AgentID   = agentId,
+                    Name      = w,
+                    CreatedAt = DateTime.UtcNow
+                })
+                .ToList();
+
+            if (toRemove.Count > 0) _context.AgentExpertise.RemoveRange(toRemove);
+            if (toAdd.Count > 0) await _context.AgentExpertise.AddRangeAsync(toAdd);
+
+            if (toRemove.Count > 0 || toAdd.Count > 0)
+                await _context.SaveChangesAsync();
+        }
+
         public async Task SaveChangesAsync()
         {
             await _context.SaveChangesAsync();
@@ -194,7 +240,9 @@ namespace RealEstate.Infrastructure.Repositories
                     a.User.ProfilePictureURL,
                     a.IsVerified,
                     TotalSales = a.AgentStats != null ? a.AgentStats.TotalSales : 0,
-                    AvgRating  = a.AgentStats != null ? a.AgentStats.AvgRating : 0m
+                    AvgRating  = _context.AgentReviews
+                                    .Where(r => r.AgentID == a.AgentID)
+                                    .Average(r => (decimal?)r.Rating) ?? 0m
                 })
                 .FirstOrDefaultAsync();
 
@@ -207,9 +255,10 @@ namespace RealEstate.Infrastructure.Repositories
                 .Select(g => new
                 {
                     Total    = g.Count(),
-                    Active   = g.Count(p => p.IsActive && p.ExpiredAt == null),
-                    Pending  = g.Count(p => p.Status == "Pending"),
-                    Inactive = g.Count(p => !p.IsActive || p.ExpiredAt != null)
+                    // Active = live & approved; Pending = live but awaiting admin approval
+                    Active   = g.Count(p => p.IsActive && (p.ExpiredAt == null || p.ExpiredAt > DateTime.UtcNow) && p.Status != "Pending" && p.Status != "AwaitingPayment"),
+                    Pending  = g.Count(p => p.IsActive && (p.ExpiredAt == null || p.ExpiredAt > DateTime.UtcNow) && (p.Status == "Pending" || p.Status == "AwaitingPayment")),   // not published yet
+                    Inactive = g.Count(p => !p.IsActive || (p.ExpiredAt != null && p.ExpiredAt <= DateTime.UtcNow))
                 })
                 .FirstOrDefaultAsync();
 

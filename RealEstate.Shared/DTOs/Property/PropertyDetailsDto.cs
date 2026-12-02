@@ -23,6 +23,10 @@ namespace RealEstate.Shared.DTOs.Property
         public int? Parking { get; set; }
         public string PropertyType { get; set; } = ""; // e.g., "House" / "Apartment"
         public int? YearBuilt { get; set; }
+
+        // Used by the property page to load the agent card
+        public int? AgentID { get; set; }
+        public string? Description { get; set; }
     }
 
 }

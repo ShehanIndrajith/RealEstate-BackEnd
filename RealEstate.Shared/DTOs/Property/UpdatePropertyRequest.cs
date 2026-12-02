@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Http;
 
+using System.ComponentModel.DataAnnotations;
+
 namespace RealEstate.Shared.DTOs.Property
 {
     public class UpdatePropertyRequest
@@ -8,13 +10,17 @@ namespace RealEstate.Shared.DTOs.Property
         public string? Title { get; set; }
         public string? PropertyType { get; set; }
         public string? ListingType { get; set; }
+        [DisplayFormat(ConvertEmptyStringToNull = false)] // "" clears the field; null leaves it unchanged
         public string? Description { get; set; }
 
         public string? AddressLine1 { get; set; }
+        [DisplayFormat(ConvertEmptyStringToNull = false)] // "" clears the field; null leaves it unchanged
         public string? AddressLine2 { get; set; }
         public string? City { get; set; }
+        [DisplayFormat(ConvertEmptyStringToNull = false)] // "" clears the field; null leaves it unchanged
         public string? State { get; set; }
         public string? Country { get; set; }
+        [DisplayFormat(ConvertEmptyStringToNull = false)] // "" clears the field; null leaves it unchanged
         public string? ZipCode { get; set; }
 
         public decimal? Price { get; set; }
@@ -38,6 +44,8 @@ namespace RealEstate.Shared.DTOs.Property
         // Existing MediaID to promote as the new primary image (clears all other primaries)
         public int? NewPrimaryMediaId { get; set; }
         // Zero-based index into NewMediaFiles to set as primary (used when uploading new media)
-        public int NewPrimaryMediaIndex { get; set; } = 0;
+        // Only applied when sent; previously it defaulted to 0, so adding photos while editing
+        // silently replaced the existing cover with the first new photo.
+        public int? NewPrimaryMediaIndex { get; set; }
     }
 }

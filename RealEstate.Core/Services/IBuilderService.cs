@@ -11,6 +11,7 @@ namespace RealEstate.Core.Services
         // Reviews
         Task<List<BuilderReviewDto>> GetBuilderReviewsAsync(int builderId);
         Task<BuilderReviewDto> SubmitBuilderReviewAsync(int builderId, int reviewerId, SubmitBuilderReviewRequest request);
+        Task<BuilderInquiryDto> SubmitInquiryAsync(int builderId, SubmitBuilderInquiryRequest request);
 
         // --- dashboard (scoped to the logged-in builder, resolved from userId) ---
         Task<BuilderDashboardDto?> GetMyDashboardAsync(int userId);

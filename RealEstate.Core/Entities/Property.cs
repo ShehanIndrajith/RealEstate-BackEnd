@@ -44,7 +44,11 @@ namespace RealEstate.Core.Entities
 
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
+        // When the listing goes offline. Null = no end date (legacy rows); a past date = expired.
         public DateTime? ExpiredAt { get; set; }
+
+        // Plan period the listing was published under (null = pay-per-listing or legacy)
+        public int? AgentPackageID { get; set; }
 
         public Agent Agent { get; set; }
 

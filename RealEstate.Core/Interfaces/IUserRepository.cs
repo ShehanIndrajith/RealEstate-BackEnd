@@ -16,5 +16,6 @@ namespace RealEstate.Core.Interfaces
         Task<User> GetUserWithDetailsAsync(int userId);
         Task<User?> GetUserForProfileUpdateAsync(int userId);
         Task UpdateAsync(User user);
+        Task<bool> DeleteUserAsync(int userId);
     }
 }

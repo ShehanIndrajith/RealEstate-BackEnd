@@ -8,7 +8,6 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
-using static System.Runtime.InteropServices.JavaScript.JSType;
 
 namespace RealEstate.Infrastructure.Repositories
 {
@@ -38,13 +37,15 @@ namespace RealEstate.Infrastructure.Repositories
         {
             return await _context.Properties
                 .AsNoTracking()
-                .Where(p => p.IsActive && p.ExpiredAt == null)
+                .Where(p => p.IsActive && (p.ExpiredAt == null || p.ExpiredAt > DateTime.UtcNow) && p.Status != "Pending" && p.Status != "AwaitingPayment"
+                            && p.Agent.IsActive && p.Agent.User.IsActive)   // hide listings of deactivated accounts
+                .OrderByDescending(p => p.CreatedAt)
                 .Select(p => new PropertyCardDto
                 {
                     Id = p.PropertyID,
                     Image = p.PropertyMedia
-                        .Where(m => m.IsPrimary)
-                        .OrderBy(m => m.DisplayOrder)
+                        .OrderByDescending(m => m.IsPrimary)
+                        .ThenBy(m => m.DisplayOrder)
                         .Select(m => m.MediaURL)
                         .FirstOrDefault(),
 
@@ -55,8 +56,16 @@ namespace RealEstate.Infrastructure.Repositories
                     Bedrooms = p.Bedrooms,
                     Bathrooms = p.Bathrooms,
                     Area = p.AreaSqFt,
-                    Type = p.PropertyType
+                    Type = p.PropertyType,
+                    ListingType = p.ListingType,
+                    IsVerified = p.IsVerified,
+                    IsFeatured = p.IsFeatured,
+                    Parking = p.Parking,
+                    YearBuilt = p.YearBuilt,
+                    CreatedAt = p.CreatedAt,
+                    AmenityIds = p.PropertyAmenities.Select(a => a.AmenityID).ToList()
                 })
+                .AsSplitQuery()
                 .ToListAsync();
         }
 
@@ -64,13 +73,15 @@ namespace RealEstate.Infrastructure.Repositories
         {
             return await _context.Properties
                 .AsNoTracking()
-                .Where(p => p.IsFeatured && p.IsActive && p.ExpiredAt == null)
+                .Where(p => p.IsFeatured && p.IsActive && (p.ExpiredAt == null || p.ExpiredAt > DateTime.UtcNow) && p.Status != "Pending" && p.Status != "AwaitingPayment"
+                            && p.Agent.IsActive && p.Agent.User.IsActive)   // hide listings of deactivated accounts
+                .OrderByDescending(p => p.CreatedAt)
                 .Select(p => new PropertyCardDto
                 {
                     Id = p.PropertyID,
                     Image = p.PropertyMedia
-                        .Where(m => m.IsPrimary)
-                        .OrderBy(m => m.DisplayOrder)
+                        .OrderByDescending(m => m.IsPrimary)
+                        .ThenBy(m => m.DisplayOrder)
                         .Select(m => m.MediaURL)
                         .FirstOrDefault(),
 
@@ -81,7 +92,10 @@ namespace RealEstate.Infrastructure.Repositories
                     Bedrooms = p.Bedrooms,
                     Bathrooms = p.Bathrooms,
                     Area = p.AreaSqFt,
-                    Type = p.PropertyType
+                    Type = p.PropertyType,
+                    ListingType = p.ListingType,
+                    IsVerified = p.IsVerified,
+                    IsFeatured = p.IsFeatured
                 })
                 .ToListAsync();
         }
@@ -90,23 +104,29 @@ namespace RealEstate.Infrastructure.Repositories
 
         public async Task<List<Property>> SearchPropertiesAsync(string? propertyType,string? listingType, string? city, int? agentId)
         {
-            IQueryable<Property> q = _context.Properties.AsNoTracking();
-
+            // Only live, approved listings are public
+            IQueryable<Property> q = _context.Properties
+                .AsNoTracking()
+                .Where(p => p.IsActive && (p.ExpiredAt == null || p.ExpiredAt > DateTime.UtcNow) && p.Status != "Pending" && p.Status != "AwaitingPayment"
+                            && p.Agent.IsActive && p.Agent.User.IsActive);  // hide listings of deactivated accounts;
 
             if (!string.IsNullOrWhiteSpace(propertyType))
-                q = q.Where(p => p.PropertyType == propertyType && p.IsActive && p.ExpiredAt == null);
+                q = q.Where(p => p.PropertyType == propertyType);
 
             if (!string.IsNullOrWhiteSpace(listingType))
-                q = q.Where(p => p.ListingType == listingType && p.IsActive && p.ExpiredAt == null);
+                q = q.Where(p => p.ListingType == listingType);
 
             if (!string.IsNullOrWhiteSpace(city))
-                q = q.Where(p => p.City == city && p.IsActive && p.ExpiredAt == null);
+                q = q.Where(p => p.City == city);
 
             if (agentId > 0)
-                q = q.Where(p => p.AgentID == agentId && p.IsActive && p.ExpiredAt == null);
+                q = q.Where(p => p.AgentID == agentId);
 
-            q = q.Include(p => p.Agent)
-                 .Include(p => p.PropertyMedia);
+            q = q.Include(p => p.Agent).ThenInclude(a => a.AgentStats)
+                 .Include(p => p.Agent).ThenInclude(a => a.AgentExpertise)
+                 .Include(p => p.PropertyMedia)
+                 .AsSplitQuery()
+                 .OrderByDescending(p => p.CreatedAt);
 
             return await q.ToListAsync();
         }
@@ -131,7 +151,8 @@ namespace RealEstate.Infrastructure.Repositories
 
             return await _context.Properties
                 .AsNoTracking()
-                .Where(p => p.City != null && p.City.Trim() != "")
+                .Where(p => p.City != null && p.City.Trim() != "" && p.IsActive && (p.ExpiredAt == null || p.ExpiredAt > DateTime.UtcNow) && p.Status != "Pending" && p.Status != "AwaitingPayment"
+                            && p.Agent.IsActive && p.Agent.User.IsActive)   // hide listings of deactivated accounts
                 .GroupBy(p => p.City.Trim())
                 .OrderByDescending(g => g.Count())
                 .ThenBy(g => g.Key)
@@ -168,10 +189,13 @@ namespace RealEstate.Infrastructure.Repositories
         {
             return await _context.Properties
                 .AsNoTracking()
-                .Where(p => p.PropertyID == propertyId && p.IsActive && p.ExpiredAt == null)
+                .Where(p => p.PropertyID == propertyId && p.IsActive && (p.ExpiredAt == null || p.ExpiredAt > DateTime.UtcNow) && p.Status != "Pending" && p.Status != "AwaitingPayment"
+                            && p.Agent.IsActive && p.Agent.User.IsActive)   // hide listings of deactivated accounts
                 .Select(p => new PropertyDetailsDto
                 {
                     PropertyId = p.PropertyID,
+                    AgentID = p.AgentID,
+                    Description = p.Description,
 
                     Title = p.Title,
                     Price = p.Price,
@@ -258,7 +282,8 @@ namespace RealEstate.Infrastructure.Repositories
         {
             IQueryable<Property> q = _context.Properties
                 .AsNoTracking()
-                .Where(x => x.IsActive && x.ExpiredAt == null);
+                .Where(x => x.IsActive && (x.ExpiredAt == null || x.ExpiredAt > DateTime.UtcNow) && x.Status != "Pending" && x.Status != "AwaitingPayment"
+                            && x.Agent.IsActive && x.Agent.User.IsActive);
 
             if (!string.IsNullOrWhiteSpace(p.PropertyType))
                 q = q.Where(x => x.PropertyType == p.PropertyType);
@@ -294,8 +319,8 @@ namespace RealEstate.Infrastructure.Repositories
             {
                 "price-asc"  => q.OrderBy(x => x.Price),
                 "price-desc" => q.OrderByDescending(x => x.Price),
-                "oldest"     => q.OrderBy(x => x.CreatedAt),
-                _            => q.OrderByDescending(x => x.CreatedAt)
+                "oldest"     => q.OrderBy(x => x.CreatedAt).ThenBy(x => x.PropertyID),
+                _            => q.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.PropertyID)
             };
 
             var totalCount = await q.CountAsync();
@@ -310,7 +335,8 @@ namespace RealEstate.Infrastructure.Repositories
                 {
                     Id        = x.PropertyID,
                     Image     = x.PropertyMedia
-                                    .Where(m => m.IsPrimary)
+                                    .OrderByDescending(m => m.IsPrimary)
+                                    .ThenBy(m => m.DisplayOrder)
                                     .Select(m => m.MediaURL)
                                     .FirstOrDefault(),
                     Price     = x.Price,
@@ -319,7 +345,10 @@ namespace RealEstate.Infrastructure.Repositories
                     Bedrooms  = x.Bedrooms,
                     Bathrooms = x.Bathrooms,
                     Area      = x.AreaSqFt,
-                    Type      = x.PropertyType
+                    Type      = x.PropertyType,
+                    ListingType = x.ListingType,
+                    IsVerified  = x.IsVerified,
+                    IsFeatured  = x.IsFeatured
                 })
                 .ToListAsync();
 

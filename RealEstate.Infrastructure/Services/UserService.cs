@@ -1,6 +1,7 @@
 ﻿using CloudinaryDotNet;
 using CloudinaryDotNet.Actions;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Configuration;
 using RealEstate.Core.Entities;
 using RealEstate.Core.Interfaces;
 using RealEstate.Core.Services;
@@ -22,11 +23,17 @@ namespace RealEstate.Infrastructure.Services
         private readonly JwtTokenGenerator _jwtTokenGenerator;
         private readonly Cloudinary _cloudinary;
         private readonly PasswordHasher<User> _passwordHasher;
+        private readonly IConfiguration _configuration;
+
+        // Only these roles can be self-registered. "Admin" must never be assignable from the public form.
+        private static readonly string[] SelfRegisterRoles = { "Agent", "Builder" };
 
         public UserService(
             IUserRepository userRepository,IAgentRepository agentRepository,
-            Cloudinary cloudinary, JwtTokenGenerator jwtTokenGenerator, IBuilderRepository builderRepository)
+            Cloudinary cloudinary, JwtTokenGenerator jwtTokenGenerator, IBuilderRepository builderRepository,
+            IConfiguration configuration)
         {
+            _configuration = configuration;
             _userRepository = userRepository;
             _agentRepository = agentRepository;
             _cloudinary = cloudinary;
@@ -37,10 +44,18 @@ namespace RealEstate.Infrastructure.Services
 
         public async Task RegisterUserAsync(CreateUserRequest request)
         {
+            // Normalise + validate role (prevents registering as Admin)
+            var role = SelfRegisterRoles.FirstOrDefault(r =>
+                string.Equals(r, request.Role?.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (role == null)
+                throw new ArgumentException("Invalid role. Allowed values: Agent, Builder");
+            request.Role = role;
+            request.Email = request.Email.Trim();
+
             // Check existing user
             var existingUser = await _userRepository.GetByEmailAsync(request.Email);
             if (existingUser != null)
-                throw new Exception("Email already exists");
+                throw new InvalidOperationException("Email already exists");
 
             string? imageUrl = null;
 
@@ -56,6 +71,8 @@ namespace RealEstate.Infrastructure.Services
                 };
 
                 var uploadResult = await _cloudinary.UploadAsync(uploadParams);
+                if (uploadResult.Error != null || uploadResult.SecureUrl == null)
+                    throw new ArgumentException("Profile image upload failed: " + (uploadResult.Error?.Message ?? "unknown error"));
                 imageUrl = uploadResult.SecureUrl.ToString();
             }
 
@@ -111,7 +128,7 @@ namespace RealEstate.Infrastructure.Services
 
         public async Task<LoginResponse> LoginAsync(LoginRequest request)
         {
-            var user = await _userRepository.GetByEmailAsync(request.Email);
+            var user = await _userRepository.GetByEmailAsync(request.Email?.Trim() ?? string.Empty);
 
             if (user == null || !user.IsActive)
                 throw new Exception("Invalid credentials");
@@ -125,6 +142,14 @@ namespace RealEstate.Infrastructure.Services
             if (result == PasswordVerificationResult.Failed)
                 throw new Exception("Invalid credentials");
 
+            // Roles must be spelled exactly "Admin" / "Agent" / "Builder": [Authorize(Roles = ...)] and the
+            // client compare case-sensitively, but the DB CHECK constraint also lets "agent" or "Agent "
+            // through (SQL Server ignores case and trailing spaces). Normalise it and save it back.
+            var canonicalRole = new[] { "Admin", "Agent", "Builder" }
+                .FirstOrDefault(r => string.Equals(r, user.Role?.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (canonicalRole != null && canonicalRole != user.Role)
+                user.Role = canonicalRole;
+
             user.LastLoginAt = DateTime.UtcNow;
             await _userRepository.SaveChangesAsync();
 
@@ -134,7 +159,8 @@ namespace RealEstate.Infrastructure.Services
             {
                 UserID = user.UserID,
                 Token = token,
-                ExpiresAt = DateTime.UtcNow.AddMinutes(60),
+                ExpiresAt = DateTime.UtcNow.AddMinutes(
+                    double.TryParse(_configuration["Jwt:DurationInMinutes"], out var mins) ? mins : 60),
                 Role = user.Role,
                 FullName = user.FullName
             };
@@ -145,7 +171,7 @@ namespace RealEstate.Infrastructure.Services
             var user = await _userRepository.GetByIdAsync(userId);
 
             if (user == null || !user.IsActive)
-                throw new Exception("User not found");
+                throw new KeyNotFoundException("User not found");
 
             return new CurrentUserResponse
             {
@@ -168,7 +194,7 @@ namespace RealEstate.Infrastructure.Services
         {
             var user = await _userRepository.GetUserForProfileUpdateAsync(userId);
             if (user == null)
-                throw new Exception("User not found");
+                throw new KeyNotFoundException("User not found");
 
             // Update allowed User fields
            
@@ -192,13 +218,16 @@ namespace RealEstate.Infrastructure.Services
                     user.Agent.ExperienceYears = request.ExperienceYears;
 
                 
+                // NationalRanking isn't on the edit form; only overwrite when explicitly sent
+                if (request.NationalRanking != null)
                     user.Agent.NationalRanking = request.NationalRanking;
                 user.Agent.UpdatedAt = DateTime.UtcNow;
 
-                // Handle Expertises
-                if (request.Expertises != null && request.Expertises.Any())
+                // Handle Expertises: the form sends the full list, so sync it
+                // (adds new tags AND removes ones the user deleted)
+                if (request.Expertises != null)
                 {
-                    await _agentRepository.AddAgentExpertisesIfNotExistsAsync(
+                    await _agentRepository.SyncAgentExpertisesAsync(
                         user.Agent.AgentID,
                         request.Expertises
                     );
@@ -221,6 +250,11 @@ namespace RealEstate.Infrastructure.Services
             }
 
             await _userRepository.UpdateAsync(user);
+        }
+
+        public Task<bool> DeleteUserAsync(int userId)
+        {
+            return _userRepository.DeleteUserAsync(userId);
         }
     }
 }

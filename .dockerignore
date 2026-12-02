@@ -28,3 +28,9 @@ README.md
 !.git/config
 !.git/packed-refs
 !.git/refs/heads/**
+# secrets & certificates: never copy into the image
+**/appsettings.Development.json
+**/certs
+**/*.pfx
+**/DataProtection-Keys
+**/*.user

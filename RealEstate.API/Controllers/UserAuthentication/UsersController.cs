@@ -20,8 +20,21 @@ namespace RealEstate.API.Controllers.UserAuthentication
         [HttpPost("register")]
         public async Task<IActionResult> Register([FromForm] CreateUserRequest request)
         {
-            await _userService.RegisterUserAsync(request);
-            return Ok(new { message = "User registered successfully" });
+            try
+            {
+                await _userService.RegisterUserAsync(request);
+                return Ok(new { message = "User registered successfully" });
+            }
+            catch (InvalidOperationException ex)
+            {
+                // e.g. email already registered
+                return Conflict(new { message = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                // e.g. invalid role
+                return BadRequest(new { message = ex.Message });
+            }
         }
 
         [HttpPost("login")]
@@ -42,27 +55,30 @@ namespace RealEstate.API.Controllers.UserAuthentication
         [HttpGet("me")]
         public async Task<IActionResult> GetCurrentUser()
         {
-            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)
-                           ?? User.FindFirst("sub");
+            var userId = GetUserIdFromClaims();
+            if (userId == null)
+                return Unauthorized(new { message = "Invalid or missing token claims" });
 
-            int userId = int.Parse(userIdClaim.Value);
-
-            var user = await _userService.GetCurrentUserAsync(userId);
-            return Ok(user);
+            try
+            {
+                var user = await _userService.GetCurrentUserAsync(userId.Value);
+                return Ok(user);
+            }
+            catch (KeyNotFoundException)
+            {
+                return Unauthorized(new { message = "User not found or inactive" });
+            }
         }
 
         [Authorize]
         [HttpGet("me/details")]
         public async Task<IActionResult> GetMyDetails()
         {
-            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier);
-
-            if (userIdClaim == null)
+            var userId = GetUserIdFromClaims();
+            if (userId == null)
                 return Unauthorized();
 
-            int userId = int.Parse(userIdClaim.Value);
-
-            var user = await _userService.GetUserWithDetailsAsync(userId);
+            var user = await _userService.GetUserWithDetailsAsync(userId.Value);
 
             if (user == null)
                 return NotFound(new { message = "User not found" });
@@ -83,7 +99,7 @@ namespace RealEstate.API.Controllers.UserAuthentication
                     Bio = user.Agent.Bio,
                     Location = user.Agent.Location,
                     ExperienceYears = user.Agent.ExperienceYears,
-                    IsVerified =  user.IsVerified,
+                    IsVerified = user.Agent.IsVerified,
                     Stats = user.Agent.AgentStats != null ? new AgentStatsDto
                     {
                         TotalPropertyListed = user.Agent.AgentStats.TotalPropertiesListed,
@@ -123,13 +139,56 @@ namespace RealEstate.API.Controllers.UserAuthentication
             return Ok(userDto);
         }
 
-        [HttpPatch("{userId}")]
+        [Authorize]
+        [HttpPatch("{userId:int}")]
         public async Task<IActionResult> UpdateUserProfile(
         int userId,
         [FromBody] UpdateUserProfileRequest request)
         {
-            await _userService.UpdateUserProfileAsync(userId, request);
-            return Ok(new { message = "Profile updated successfully" });
+            // Users may only edit their own profile (admins may edit anyone)
+            var callerId = GetUserIdFromClaims();
+            if (callerId == null)
+                return Unauthorized(new { message = "Invalid or missing token claims" });
+            if (callerId.Value != userId && !User.IsInRole("Admin"))
+                return Forbid();
+
+            try
+            {
+                await _userService.UpdateUserProfileAsync(userId, request);
+                return Ok(new { message = "Profile updated successfully" });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
+        }
+
+        // Self-service account deletion (used by the Delete Agent / Delete Builder modals)
+        [Authorize]
+        [HttpDelete("{userId:int}")]
+        public async Task<IActionResult> DeleteAccount(int userId)
+        {
+            var callerId = GetUserIdFromClaims();
+            if (callerId == null)
+                return Unauthorized(new { message = "Invalid or missing token claims" });
+            if (callerId.Value != userId)
+                return Forbid();
+            if (User.IsInRole("Admin"))
+                return BadRequest(new { message = "Admin accounts cannot be deleted from here" });
+
+            var deleted = await _userService.DeleteUserAsync(userId);
+            if (!deleted)
+                return NotFound(new { message = "User not found" });
+
+            return Ok(new { message = "Account deleted successfully" });
+        }
+
+        private int? GetUserIdFromClaims()
+        {
+            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier) ?? User.FindFirst("sub");
+            if (userIdClaim == null || !int.TryParse(userIdClaim.Value, out var id))
+                return null;
+            return id;
         }
 
 

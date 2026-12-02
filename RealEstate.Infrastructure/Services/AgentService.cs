@@ -37,6 +37,9 @@ namespace RealEstate.Infrastructure.Services
             int reviewerId,
             SubmitAgentReviewRequest request)
         {
+            if (!await _agentRepository.AgentExistsAsync(agentId))
+                throw new KeyNotFoundException("Agent not found");
+
             var agent = await _agentRepository.GetByUserIdAsync(reviewerId);
             if (agent != null && agent.AgentID == agentId)
                 throw new InvalidOperationException("Agents cannot review themselves");

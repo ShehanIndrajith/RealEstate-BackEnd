@@ -96,6 +96,24 @@ namespace RealEstate.API.Controllers.Builder
             }
         }
 
+        // Public "Contact Builder" form (previously the form only pretended to send)
+        [HttpPost("{builderId:int}/inquiries")]
+        public async Task<IActionResult> SubmitInquiry(int builderId, [FromBody] SubmitBuilderInquiryRequest request)
+        {
+            if (builderId <= 0)
+                return BadRequest(new { message = "BuilderID must be greater than zero" });
+
+            try
+            {
+                var inquiry = await _builderService.SubmitInquiryAsync(builderId, request);
+                return StatusCode(201, new { message = "Inquiry submitted successfully", data = inquiry });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new { message = ex.Message });
+            }
+        }
+
         [Authorize(Roles = "Builder")]
         [HttpPost("projects")]
         [Consumes("multipart/form-data")]

@@ -493,3 +493,10 @@ obj/
 *.db
 
 appsettings.*
+
+# --- secrets: never commit ---
+.env
+**/.env
+certs/
+*.pfx
+DataProtection-Keys/

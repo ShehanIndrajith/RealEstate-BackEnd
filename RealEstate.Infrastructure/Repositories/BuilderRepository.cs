@@ -37,7 +37,7 @@ namespace RealEstate.Infrastructure.Repositories
         {
             return await _context.Builders
                 .AsNoTracking()
-                .Where(b => b.IsActive)
+                .Where(b => b.IsActive && b.User.IsActive)
                 .Select(b => new BuilderListItemDto
                 {
                     BuilderID      = b.BuilderID,
@@ -54,8 +54,9 @@ namespace RealEstate.Infrastructure.Repositories
                     TotalProjects  = b.BuilderStats != null ? b.BuilderStats.TotalProjects : 0,
                     CompletedProjects = b.BuilderStats != null ? b.BuilderStats.Completed : 0,
                     OngoingProjects   = b.BuilderStats != null ? b.BuilderStats.Ongoing : 0,
-                    AvgRating      = b.BuilderStats != null && b.BuilderStats.AvgRating.HasValue
-                                        ? (double)b.BuilderStats.AvgRating.Value : 0.0,
+                    AvgRating      = _context.BuilderReviews
+                                        .Where(r => r.BuilderID == b.BuilderID)
+                                        .Average(r => (double?)r.Rating) ?? 0.0,
                     ReviewCount    = _context.BuilderReviews.Count(r => r.BuilderID == b.BuilderID),
                     Specialties    = b.BuilderSpecialties
                                         .Select(bs => bs.Specialty.Name)
@@ -69,7 +70,7 @@ namespace RealEstate.Infrastructure.Repositories
         {
             return await _context.Builders
                 .AsNoTracking()
-                .Where(b => b.BuilderID == builderId && b.IsActive)
+                .Where(b => b.BuilderID == builderId && b.IsActive && b.User.IsActive)
                 .Select(b => new BuilderProfileDto
                 {
                     BuilderID       = b.BuilderID,
@@ -92,8 +93,9 @@ namespace RealEstate.Infrastructure.Repositories
                     CompletedProjects = b.BuilderStats != null ? b.BuilderStats.Completed : 0,
                     OngoingProjects   = b.BuilderStats != null ? b.BuilderStats.Ongoing : 0,
                     TotalSales        = b.BuilderStats != null ? b.BuilderStats.TotalSales : 0,
-                    AvgRating         = b.BuilderStats != null && b.BuilderStats.AvgRating.HasValue
-                                            ? (double)b.BuilderStats.AvgRating.Value : 0.0,
+                    AvgRating         = _context.BuilderReviews
+                                            .Where(r => r.BuilderID == b.BuilderID)
+                                            .Average(r => (double?)r.Rating) ?? 0.0,
                     ReviewCount = _context.BuilderReviews.Count(r => r.BuilderID == b.BuilderID),
 
                     Specialties = b.BuilderSpecialties
@@ -193,7 +195,7 @@ namespace RealEstate.Infrastructure.Repositories
         {
             return await _context.Builders
                 .AsNoTracking()
-                .Where(b => b.BuilderID == builderId && b.IsActive)
+                .Where(b => b.BuilderID == builderId && b.IsActive && b.User.IsActive)
                 .Select(b => (int?)b.UserID)
                 .FirstOrDefaultAsync();
         }
@@ -201,6 +203,11 @@ namespace RealEstate.Infrastructure.Repositories
         public async Task AddReviewAsync(BuilderReview review)
         {
             await _context.BuilderReviews.AddAsync(review);
+        }
+
+        public async Task AddInquiryAsync(BuilderContactInquiry inquiry)
+        {
+            await _context.BuilderContactInquiries.AddAsync(inquiry);
         }
 
         public async Task SaveChangesAsync()
@@ -220,8 +227,9 @@ namespace RealEstate.Infrastructure.Repositories
                     LogoURL     = b.LogoURL ?? b.User.ProfilePictureURL,
                     b.IsVerified,
                     TotalSales  = b.BuilderStats != null ? b.BuilderStats.TotalSales : 0,
-                    AvgRating   = b.BuilderStats != null && b.BuilderStats.AvgRating.HasValue
-                                    ? (double)b.BuilderStats.AvgRating.Value : 0.0
+                    AvgRating   = _context.BuilderReviews
+                                    .Where(r => r.BuilderID == b.BuilderID)
+                                    .Average(r => (double?)r.Rating) ?? 0.0
                 })
                 .FirstOrDefaultAsync();
 
@@ -234,8 +242,9 @@ namespace RealEstate.Infrastructure.Repositories
                 .Select(g => new
                 {
                     Total     = g.Count(),
-                    Ongoing   = g.Count(p => p.Status == "Ongoing"),
-                    Completed = g.Count(p => p.Status == "Completed"),
+                    // DB values are lower-case (CHK_BuilderProjects_Status)
+                    Ongoing   = g.Count(p => p.Status == "ongoing"),
+                    Completed = g.Count(p => p.Status == "completed"),
                     Inactive  = g.Count(p => !p.IsActive)
                 })
                 .FirstOrDefaultAsync();
@@ -243,7 +252,7 @@ namespace RealEstate.Infrastructure.Repositories
             var reviewCount = await _context.BuilderReviews.CountAsync(r => r.BuilderID == builderId);
 
             var totalInquiries = await _context.BuilderContactInquiries.CountAsync(i => i.BuilderID == builderId);
-            var newInquiries   = await _context.BuilderContactInquiries.CountAsync(i => i.BuilderID == builderId && i.Status == "New");
+            var newInquiries   = await _context.BuilderContactInquiries.CountAsync(i => i.BuilderID == builderId && (i.Status == "New" || i.Status == "new"));
 
             var recentProjects = await _context.BuilderProjects
                 .AsNoTracking()

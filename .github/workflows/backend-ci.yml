@@ -32,13 +32,12 @@ jobs:
       - name: Run tests
         run: dotnet test --no-build --verbosity normal
 
-      - name: Check certificate exists
+      # Safety net: the image must never contain secrets or the HTTPS certificate
+      - name: Check no secrets are committed
         run: |
-          ls -la certs/
-          if [ -f "certs/aspnetapp.pfx" ]; then
-            echo "Certificate found"
-          else
-            echo "Certificate NOT found"
+          if git ls-files | grep -E '(^|/)(\.env|aspnetapp\.pfx)$|DataProtection-Keys/'; then
+            echo "::error::Secret files are tracked by git (see above). Remove them with git rm --cached."
+            exit 1
           fi
 
       # Build Docker image

@@ -47,7 +47,12 @@ namespace RealEstate.Infrastructure.Repositories
                     ListingType = p.ListingType,
                     AgentID = p.AgentID,
                     AgentName = p.Agent != null ? p.Agent.User.FullName : null,
-                    Status = !p.IsActive ? "rejected" : (p.Status == "Pending" ? "pending" : "active"),
+                    Status = p.Status == "Rejected" ? "rejected"
+                           : !p.IsActive ? "inactive"
+                           : p.Status == "Pending" ? "pending"
+                           : p.Status == "AwaitingPayment" ? "unpaid"
+                           : (p.ExpiredAt != null && p.ExpiredAt <= DateTime.UtcNow) ? "expired"
+                           : "active",
                     CreatedAt = p.CreatedAt
                 })
                 .ToListAsync();
@@ -116,7 +121,12 @@ namespace RealEstate.Infrastructure.Repositories
                     ListingType = p.ListingType,
                     AgentID = p.AgentID,
                     AgentName = p.Agent != null ? p.Agent.User.FullName : null,
-                    Status = !p.IsActive ? "rejected" : (p.Status == "Pending" ? "pending" : "active"),
+                    Status = p.Status == "Rejected" ? "rejected"
+                           : !p.IsActive ? "inactive"
+                           : p.Status == "Pending" ? "pending"
+                           : p.Status == "AwaitingPayment" ? "unpaid"
+                           : (p.ExpiredAt != null && p.ExpiredAt <= DateTime.UtcNow) ? "expired"
+                           : "active",
                     CreatedAt = p.CreatedAt
                 })
                 .ToListAsync();
@@ -130,7 +140,9 @@ namespace RealEstate.Infrastructure.Repositories
             property.Status = "Approved";
             property.IsVerified = true;
             property.IsActive = true;
-            property.ExpiredAt = null;
+            // Approving gives the listing a normal 30-day run (keeps a later paid end date)
+            if (property.ExpiredAt == null || property.ExpiredAt <= DateTime.UtcNow)
+                property.ExpiredAt = DateTime.UtcNow.AddDays(30);
             property.UpdatedAt = DateTime.UtcNow;
 
             await _context.SaveChangesAsync();
@@ -142,22 +154,20 @@ namespace RealEstate.Infrastructure.Repositories
             var property = await _context.Properties.FirstOrDefaultAsync(p => p.PropertyID == propertyId);
             if (property == null) return false;
 
+            property.Status = "Rejected";   // agents can't publish/pay a rejected listing back online
             property.IsActive = false;
             property.IsVerified = false;
+            property.IsFeatured = false;
             property.UpdatedAt = DateTime.UtcNow;
 
             await _context.SaveChangesAsync();
             return true;
         }
 
-        public async Task<bool> DeletePropertyAsync(int propertyId)
+        public Task<bool> DeletePropertyAsync(int propertyId)
         {
-            var property = await _context.Properties.FirstOrDefaultAsync(p => p.PropertyID == propertyId);
-            if (property == null) return false;
-
-            _context.Properties.Remove(property);
-            await _context.SaveChangesAsync();
-            return true;
+            // Removes media/features/amenities/nearby/inquiries first (DB FKs are NO ACTION)
+            return EntityGraphDeleter.DeletePropertyAsync(_context, propertyId);
         }
 
         public async Task<bool> SetAgentVerifiedAsync(int agentId, bool isVerified)
@@ -216,10 +226,15 @@ namespace RealEstate.Infrastructure.Repositories
                     CreatedAt = r.CreatedAt
                 });
 
-            return await agentReviews
-                .Concat(builderReviews)
+            // Run separately and merge in memory: a SQL UNION over these two projections fails to
+            // translate (the columns come from tables with different store types/lengths).
+            var agentList = await agentReviews.ToListAsync();
+            var builderList = await builderReviews.ToListAsync();
+
+            return agentList
+                .Concat(builderList)
                 .OrderByDescending(r => r.CreatedAt)
-                .ToListAsync();
+                .ToList();
         }
 
         public async Task<bool> DeleteAgentReviewAsync(int reviewId)
@@ -273,12 +288,14 @@ namespace RealEstate.Infrastructure.Repositories
 
         public async Task<bool> DeleteUserAsync(int userId)
         {
-            var user = await _context.Users.FirstOrDefaultAsync(u => u.UserID == userId);
-            if (user == null || user.Role == "Admin") return false;
+            var role = await _context.Users
+                .Where(u => u.UserID == userId)
+                .Select(u => u.Role)
+                .FirstOrDefaultAsync();
+            if (role == null || role == "Admin") return false;
 
-            _context.Users.Remove(user);
-            await _context.SaveChangesAsync();
-            return true;
+            // Removes the agent/builder profile and dependent rows first (DB FKs are NO ACTION)
+            return await EntityGraphDeleter.DeleteUserAsync(_context, userId);
         }
     }
 }
